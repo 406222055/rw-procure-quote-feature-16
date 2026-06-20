@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,19 +35,29 @@ type PurchaseRequest struct {
 	UpdatedAt    string `json:"updatedAt"`
 }
 
+type ScoreBreakdown struct {
+	PriceScore   float64 `json:"priceScore"`
+	LeadScore    float64 `json:"leadScore"`
+	PaymentScore float64 `json:"paymentScore"`
+	Composite    float64 `json:"composite"`
+}
+
 type SupplierQuote struct {
-	ID             string `json:"id"`
-	RequestID      string `json:"requestId"`
-	SupplierName   string `json:"supplierName"`
-	UnitPriceCents int    `json:"unitPriceCents"`
-	FreightCents   int    `json:"freightCents"`
-	LeadDays       int    `json:"leadDays"`
-	PaymentTerms   string `json:"paymentTerms"`
-	ValidUntil     string `json:"validUntil"`
-	Remark         string `json:"remark"`
-	CreatedAt      string `json:"createdAt"`
-	TotalCents     int    `json:"totalCents"`
-	IsRecommended  bool   `json:"isRecommended"`
+	ID              string         `json:"id"`
+	RequestID       string         `json:"requestId"`
+	SupplierName    string         `json:"supplierName"`
+	UnitPriceCents  int            `json:"unitPriceCents"`
+	FreightCents    int            `json:"freightCents"`
+	LeadDays        int            `json:"leadDays"`
+	PaymentTerms    string         `json:"paymentTerms"`
+	ValidUntil      string         `json:"validUntil"`
+	Remark          string         `json:"remark"`
+	CreatedAt       string         `json:"createdAt"`
+	TotalCents      int            `json:"totalCents"`
+	IsRecommended   bool           `json:"isRecommended"`
+	IsBestComposite bool           `json:"isBestComposite"`
+	Score           ScoreBreakdown `json:"score"`
+	PaymentDays     int            `json:"paymentDays"`
 }
 
 type PurchaseOrder struct {
@@ -314,21 +326,63 @@ func (a *App) snapshotLocked() StoreData {
 	for _, req := range a.data.Requests {
 		quantityByRequest[req.ID] = req.Quantity
 	}
-	for _, quote := range result.Quotes {
+
+	quotesByRequest := map[string][]int{}
+	for i, quote := range result.Quotes {
 		quantity := quantityByRequest[quote.RequestID]
 		total := quote.UnitPriceCents*quantity + quote.FreightCents
+		result.Quotes[i].TotalCents = total
+		result.Quotes[i].PaymentDays = parsePaymentDays(quote.PaymentTerms)
 		if _, ok := bestTotal[quote.RequestID]; !ok || total < bestTotal[quote.RequestID] {
 			bestTotal[quote.RequestID] = total
 			bestByRequest[quote.RequestID] = quote.ID
 		}
+		quotesByRequest[quote.RequestID] = append(quotesByRequest[quote.RequestID], i)
 	}
-	for i := range result.Quotes {
-		quantity := quantityByRequest[result.Quotes[i].RequestID]
-		result.Quotes[i].TotalCents = result.Quotes[i].UnitPriceCents*quantity + result.Quotes[i].FreightCents
-		result.Quotes[i].IsRecommended = bestByRequest[result.Quotes[i].RequestID] == result.Quotes[i].ID
+
+	for _, indices := range quotesByRequest {
+		if len(indices) == 0 {
+			continue
+		}
+		totals := make([]int, len(indices))
+		leads := make([]int, len(indices))
+		payments := make([]int, len(indices))
+		for k, idx := range indices {
+			totals[k] = result.Quotes[idx].TotalCents
+			leads[k] = result.Quotes[idx].LeadDays
+			payments[k] = result.Quotes[idx].PaymentDays
+		}
+		tMin, tMax := minMaxInt(totals)
+		lMin, lMax := minMaxInt(leads)
+		pMin, pMax := minMaxInt(payments)
+
+		bestCompIdx := 0
+		var bestCompScore float64 = -1
+		for k, idx := range indices {
+			ps := normalizeLowerBetter(totals[k], tMin, tMax)
+			ls := normalizeLowerBetter(leads[k], lMin, lMax)
+			pys := normalizeHigherBetter(payments[k], pMin, pMax)
+			comp := ps*weightPrice + ls*weightLead + pys*weightPayment
+			result.Quotes[idx].Score = ScoreBreakdown{
+				PriceScore:   round2(ps),
+				LeadScore:    round2(ls),
+				PaymentScore: round2(pys),
+				Composite:    round2(comp),
+			}
+			result.Quotes[idx].IsRecommended = bestByRequest[result.Quotes[idx].RequestID] == result.Quotes[idx].ID
+			if comp > bestCompScore {
+				bestCompScore = comp
+				bestCompIdx = idx
+			}
+		}
+		result.Quotes[bestCompIdx].IsBestComposite = true
 	}
+
 	sort.Slice(result.Quotes, func(i, j int) bool {
 		if result.Quotes[i].RequestID == result.Quotes[j].RequestID {
+			if result.Quotes[i].Score.Composite != result.Quotes[j].Score.Composite {
+				return result.Quotes[i].Score.Composite > result.Quotes[j].Score.Composite
+			}
 			return result.Quotes[i].TotalCents < result.Quotes[j].TotalCents
 		}
 		return result.Quotes[i].CreatedAt > result.Quotes[j].CreatedAt
@@ -337,6 +391,10 @@ func (a *App) snapshotLocked() StoreData {
 		return result.Orders[i].CreatedAt > result.Orders[j].CreatedAt
 	})
 	return result
+}
+
+func round2(v float64) float64 {
+	return math.Round(v*100) / 100
 }
 
 func (a *App) findRequestLocked(id string) *PurchaseRequest {
@@ -408,6 +466,74 @@ func validateQuote(quote SupplierQuote) error {
 		return errors.New("validUntil is required")
 	}
 	return nil
+}
+
+const (
+	weightPrice   = 0.50
+	weightLead    = 0.30
+	weightPayment = 0.20
+)
+
+func parsePaymentDays(terms string) int {
+	t := strings.ToLower(strings.TrimSpace(terms))
+	if t == "" {
+		return 0
+	}
+	if strings.Contains(t, "cod") || strings.Contains(t, "cash") {
+		return 0
+	}
+	re := regexp.MustCompile(`(\d+)\s*%?\s*deposit`)
+	if m := re.FindStringSubmatch(t); len(m) == 2 {
+		if pct, err := strconv.Atoi(m[1]); err == nil {
+			return -pct / 5
+		}
+	}
+	re = regexp.MustCompile(`net\s*(\d+)`)
+	if m := re.FindStringSubmatch(t); len(m) == 2 {
+		if d, err := strconv.Atoi(m[1]); err == nil {
+			return d
+		}
+	}
+	re = regexp.MustCompile(`(\d+)\s*days?`)
+	if m := re.FindStringSubmatch(t); len(m) == 2 {
+		if d, err := strconv.Atoi(m[1]); err == nil {
+			return d
+		}
+	}
+	re = regexp.MustCompile(`^(\d+)$`)
+	if m := re.FindStringSubmatch(t); len(m) == 2 {
+		if d, err := strconv.Atoi(m[1]); err == nil {
+			return d
+		}
+	}
+	return 0
+}
+
+func minMaxInt(vals []int) (int, int) {
+	mi, ma := vals[0], vals[0]
+	for _, v := range vals[1:] {
+		if v < mi {
+			mi = v
+		}
+		if v > ma {
+			ma = v
+		}
+	}
+	return mi, ma
+}
+
+func normalizeLowerBetter(val, min, max int) float64 {
+	if max == min {
+		return 100
+	}
+	return 100 * float64(max-val) / float64(max-min)
+}
+
+func normalizeHigherBetter(val, min, max int) float64 {
+	if max == min {
+		return 100
+	}
+	return 100 * float64(val-min) / float64(max-min)
 }
 
 func seedData() StoreData {

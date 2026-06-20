@@ -151,6 +151,17 @@ function renderRequests() {
       createOrder(button.dataset.requestId, button.dataset.quoteId).catch((error) => toast(error.message));
     });
   });
+  document.querySelectorAll('.detail-toggle').forEach((button) => {
+    button.addEventListener('click', () => {
+      const quoteId = button.dataset.quoteId;
+      const row = document.querySelector(`.score-detail-row[data-detail-for="${quoteId}"]`);
+      if (row) {
+        const isHidden = row.style.display === 'none';
+        row.style.display = isHidden ? 'table-row' : 'none';
+        button.textContent = isHidden ? '收起详情' : '评分详情';
+      }
+    });
+  });
 }
 
 function renderRequestCard(request) {
@@ -181,6 +192,12 @@ function renderRequestCard(request) {
 
 function renderQuoteTable(request, quotes, order) {
   return `
+    <div class="quote-score-legend">
+      <span class="legend-title">评分权重说明：</span>
+      <span class="legend-item"><span class="legend-dot price"></span>总价 50%</span>
+      <span class="legend-item"><span class="legend-dot lead"></span>交期 30%</span>
+      <span class="legend-item"><span class="legend-dot payment"></span>付款账期 20%</span>
+    </div>
     <table class="quote-table">
       <thead>
         <tr>
@@ -190,22 +207,71 @@ function renderQuoteTable(request, quotes, order) {
           <th>总价</th>
           <th>交期</th>
           <th>付款</th>
+          <th>综合评分</th>
           <th>操作</th>
         </tr>
       </thead>
       <tbody>
         ${quotes.map((quote) => `
-          <tr>
-            <td>${escapeHTML(quote.supplierName)} ${quote.isRecommended ? '<span class="badge done">推荐</span>' : ''}</td>
+          <tr class="${quote.isBestComposite ? 'row-best-composite' : ''}">
+            <td>
+              ${escapeHTML(quote.supplierName)}
+              <div class="badges">
+                ${quote.isRecommended ? '<span class="badge done">最低价</span>' : ''}
+                ${quote.isBestComposite ? '<span class="badge star">综合最优</span>' : ''}
+              </div>
+            </td>
             <td>${formatCents(quote.unitPriceCents)}</td>
             <td>${formatCents(quote.freightCents)}</td>
             <td><strong>${formatCents(quote.totalCents)}</strong></td>
             <td>${quote.leadDays} 天</td>
             <td>${escapeHTML(quote.paymentTerms)}</td>
             <td>
+              <div class="composite-score">
+                <strong class="score-value">${quote.score.composite.toFixed(1)}</strong>
+                <div class="score-bar">
+                  <div class="score-bar-fill price" style="width:${quote.score.priceScore * 0.5}%"></div>
+                  <div class="score-bar-fill lead" style="width:${quote.score.leadScore * 0.3}%"></div>
+                  <div class="score-bar-fill payment" style="width:${quote.score.paymentScore * 0.2}%"></div>
+                </div>
+              </div>
+            </td>
+            <td>
               <button class="order-button" data-order data-request-id="${request.id}" data-quote-id="${quote.id}" ${order ? 'disabled' : ''}>
                 ${order ? '已下单' : '生成订单'}
               </button>
+              <button class="ghost-button detail-toggle" data-quote-id="${quote.id}" style="margin-top:6px;min-height:30px;padding:0 10px;font-size:12px;">
+                评分详情
+              </button>
+            </td>
+          </tr>
+          <tr class="score-detail-row" data-detail-for="${quote.id}" style="display:none;">
+            <td colspan="8">
+              <div class="score-detail">
+                <div class="score-detail-grid">
+                  <div class="score-detail-item">
+                    <div class="score-detail-label"><span class="legend-dot price"></span>总价得分</div>
+                    <div class="score-detail-value">${quote.score.priceScore.toFixed(1)} <span class="score-detail-sub">/ 100 × 50%</span></div>
+                    <div class="score-detail-bar"><div class="score-detail-bar-fill price" style="width:${quote.score.priceScore}%"></div></div>
+                    <div class="score-detail-note">实际总价 ${formatCents(quote.totalCents)}（越低越好）</div>
+                  </div>
+                  <div class="score-detail-item">
+                    <div class="score-detail-label"><span class="legend-dot lead"></span>交期得分</div>
+                    <div class="score-detail-value">${quote.score.leadScore.toFixed(1)} <span class="score-detail-sub">/ 100 × 30%</span></div>
+                    <div class="score-detail-bar"><div class="score-detail-bar-fill lead" style="width:${quote.score.leadScore}%"></div></div>
+                    <div class="score-detail-note">交期 ${quote.leadDays} 天（越短越好）</div>
+                  </div>
+                  <div class="score-detail-item">
+                    <div class="score-detail-label"><span class="legend-dot payment"></span>付款账期得分</div>
+                    <div class="score-detail-value">${quote.score.paymentScore.toFixed(1)} <span class="score-detail-sub">/ 100 × 20%</span></div>
+                    <div class="score-detail-bar"><div class="score-detail-bar-fill payment" style="width:${quote.score.paymentScore}%"></div></div>
+                    <div class="score-detail-note">付款条件 ${escapeHTML(quote.paymentTerms)}（账期越长越好）</div>
+                  </div>
+                </div>
+                <div class="score-detail-summary">
+                  <strong>综合评分 = ${quote.score.priceScore.toFixed(1)} × 50% + ${quote.score.leadScore.toFixed(1)} × 30% + ${quote.score.paymentScore.toFixed(1)} × 20% = ${quote.score.composite.toFixed(1)}</strong>
+                </div>
+              </div>
             </td>
           </tr>
         `).join('')}
