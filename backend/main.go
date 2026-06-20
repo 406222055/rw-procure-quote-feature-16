@@ -94,7 +94,7 @@ func main() {
 	mux.HandleFunc("/api/overview", app.handleOverview)
 	mux.HandleFunc("/api/requests", app.handleRequests)
 	mux.HandleFunc("/api/requests/", app.handleRequestActions)
-	mux.Handle("/", http.FileServer(http.Dir(filepath.Join("..", "frontend"))))
+	mux.Handle("/", staticFileServerWithCharset(http.Dir(filepath.Join("..", "frontend"))))
 
 	log.Printf("procurement quote service listening on http://%s", listenAddr)
 	if err := http.ListenAndServe(listenAddr, withCORS(mux)); err != nil {
@@ -591,6 +591,24 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func staticFileServerWithCharset(root http.Dir) http.Handler {
+	fs := http.FileServer(root)
+	charsetExts := map[string]string{
+		".html": "text/html; charset=utf-8",
+		".css":  "text/css; charset=utf-8",
+		".js":   "application/javascript; charset=utf-8",
+		".json": "application/json; charset=utf-8",
+		".svg":  "image/svg+xml; charset=utf-8",
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ext := strings.ToLower(filepath.Ext(r.URL.Path))
+		if ct, ok := charsetExts[ext]; ok {
+			w.Header().Set("Content-Type", ct)
+		}
+		fs.ServeHTTP(w, r)
+	})
 }
 
 func withCORS(next http.Handler) http.Handler {
