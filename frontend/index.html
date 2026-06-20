@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>企业采购询价比价下单平台</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="side-panel">
+        <div>
+          <p class="eyebrow">Procurement Desk</p>
+          <h1>企业采购询价比价下单平台</h1>
+        </div>
+        <nav>
+          <button class="nav-item active" data-target="request-panel">询价申请</button>
+          <button class="nav-item" data-target="quote-panel">供应商报价</button>
+          <button class="nav-item" data-target="compare-panel">比价下单</button>
+        </nav>
+        <section class="metrics" id="metrics"></section>
+      </aside>
+
+      <section class="workspace">
+        <header class="workspace-header">
+          <div>
+            <p class="eyebrow">Quote to Order</p>
+            <h2>采购流程</h2>
+          </div>
+          <button class="ghost-button" id="refresh-btn">刷新</button>
+        </header>
+
+        <div class="grid">
+          <section class="panel" id="request-panel">
+            <div class="panel-title">
+              <h3>新建询价单</h3>
+              <span>保存后立即进入报价池</span>
+            </div>
+            <form id="request-form" class="form-grid">
+              <label>采购物品<input name="itemName" value="Barcode Scanners" required /></label>
+              <label>数量<input name="quantity" type="number" min="1" value="18" required /></label>
+              <label>单位<input name="unit" value="pcs" required /></label>
+              <label>预算金额<input name="budget" type="number" min="0" step="0.01" value="7200" required /></label>
+              <label>需求日期<input name="requiredDate" type="date" required /></label>
+              <label>申请人<input name="requester" value="Warehouse Team" required /></label>
+              <label class="full">备注<textarea name="note">Handheld scanners for outbound inventory checks.</textarea></label>
+              <button class="primary-button" type="submit">创建询价单</button>
+            </form>
+          </section>
+
+          <section class="panel" id="quote-panel">
+            <div class="panel-title">
+              <h3>录入供应商报价</h3>
+              <span>同一询价单可录入多家报价</span>
+            </div>
+            <form id="quote-form" class="form-grid">
+              <label class="full">询价单<select name="requestId" id="quote-request-select"></select></label>
+              <label>供应商<input name="supplierName" value="Vertex Supply" required /></label>
+              <label>单价<input name="unitPrice" type="number" min="0.01" step="0.01" value="389.5" required /></label>
+              <label>运费<input name="freight" type="number" min="0" step="0.01" value="180" required /></label>
+              <label>交期天数<input name="leadDays" type="number" min="1" value="7" required /></label>
+              <label>付款条件<input name="paymentTerms" value="Net 15" required /></label>
+              <label>有效期<input name="validUntil" type="date" required /></label>
+              <label class="full">报价备注<textarea name="remark">Includes replacement units for DOA devices.</textarea></label>
+              <button class="primary-button" type="submit">保存报价</button>
+            </form>
+          </section>
+        </div>
+
+        <section class="panel" id="compare-panel">
+          <div class="panel-title">
+            <h3>比价与采购订单</h3>
+            <span>按总价推荐，仍可手动选择供应商</span>
+          </div>
+          <div id="request-list" class="request-list"></div>
+        </section>
+      </section>
+    </main>
+
+    <div class="toast" id="toast"></div>
+    <script src="./app.js"></script>
+  </body>
+</html>
